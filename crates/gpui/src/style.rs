@@ -567,7 +567,7 @@ pub struct HighlightStyle {
     /// The underline style of the text
     pub strikethrough: Option<StrikethroughStyle>,
 
-    /// Similar to the CSS `opacity` property, this will cause the text to be less vibrant.
+    /// The fraction of text opacity to remove, from `0.0` (unchanged) to `1.0` (invisible).
     pub fade_out: Option<f32>,
 }
 
@@ -801,6 +801,7 @@ impl HighlightStyle {
         }
     }
     /// Blend this highlight style with another.
+    /// Each fade applies to the remaining text opacity.
     /// Non-continuous properties, like font_weight and font_style, are overwritten.
     #[must_use]
     pub fn highlight(self, other: HighlightStyle) -> Self {
@@ -820,14 +821,13 @@ impl HighlightStyle {
             background_color: other.background_color.or(self.background_color),
             underline: other.underline.or(self.underline),
             strikethrough: other.strikethrough.or(self.strikethrough),
-            fade_out: other
-                .fade_out
-                .map(|source_fade| {
-                    self.fade_out
-                        .map(|dest_fade| (dest_fade * (1. + source_fade)).clamp(0., 1.))
-                        .unwrap_or(source_fade)
-                })
-                .or(self.fade_out),
+            fade_out: match (self.fade_out, other.fade_out) {
+                (Some(base), Some(overlay)) => {
+                    let remaining = |fade: f32| 1. - fade.clamp(0., 1.);
+                    Some(1. - remaining(base) * remaining(overlay))
+                }
+                (fade, None) | (None, fade) => fade,
+            },
         }
     }
 }
@@ -1218,6 +1218,20 @@ mod tests {
 
     #[test]
     fn test_basic_highlight_style_combination() {
+        let fade = |factor| HighlightStyle {
+            fade_out: Some(factor),
+            ..Default::default()
+        };
+        for (first, second) in [(0., 0.5), (0.5, 0.), (0.25, 1.), (0.5, 0.25)] {
+            let text = TextStyle::default();
+            let combined = fade(first).highlight(fade(second));
+            assert_eq!(
+                text.clone().highlight(combined).color.a,
+                text.highlight(fade(first)).highlight(fade(second)).color.a,
+                "Fading by {first} then {second}"
+            );
+        }
+
         let style_a = HighlightStyle::default();
         let style_b = HighlightStyle::default();
         let style_a = style_a.highlight(style_b);
@@ -1233,7 +1247,7 @@ mod tests {
                 thickness: px(2.),
                 color: Some(blue()),
             }),
-            fade_out: Some(0.),
+            fade_out: Some(0.25),
             font_style: Some(FontStyle::Italic),
             font_weight: Some(FontWeight(300.)),
             background_color: Some(yellow()),
@@ -1265,7 +1279,7 @@ mod tests {
                 thickness: px(4.),
                 color: Some(crate::red()),
             }),
-            fade_out: Some(0.),
+            fade_out: Some(0.5),
             font_style: Some(FontStyle::Oblique),
             font_weight: Some(FontWeight(800.)),
             background_color: Some(green()),
@@ -1282,8 +1296,7 @@ mod tests {
                 thickness: px(4.),
                 color: Some(red()),
             }),
-            // TODO this does not seem right
-            fade_out: Some(0.),
+            fade_out: Some(0.625),
             font_style: Some(FontStyle::Oblique),
             font_weight: Some(FontWeight(800.)),
             background_color: Some(green()),
